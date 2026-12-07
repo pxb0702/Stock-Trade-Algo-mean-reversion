@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*$py.class
+*.log
+.env
+.venv
+.DS_Store
+Thumbs.db
+
+# Runtime paper trading state, cache & WeChat credentials
+data/paper_config.json
+data/paper_portfolio.json
+data/notification_logs.json
+data/daily_closing_report_latest.md
+data/cache/
