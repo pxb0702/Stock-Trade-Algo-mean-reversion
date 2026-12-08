@@ -1,6 +1,6 @@
-# Stock Trade Algo — Mean Reversion v01
+# 均值回归低吸 (`mean_revert`) — A股自适应统计均值回归系统
 
-专为 **中国 A 股市场** 设计的 **自适应统计均值回归量化回测与实时模拟盯盘系统**，运行在 **`http://127.0.0.1:5003`**（与 V1 `:5000`、V2 `:5002` 完全隔离）。
+专为 **中国 A 股市场** 设计的 **自适应统计均值回归量化回测与实时模拟盯盘系统**，运行在 **`http://127.0.0.1:5003`**（与 `swing_daily` `:5000`、`midfreq_t0` `:5002` 完全隔离）。
 
 ## 核心机制
 
@@ -17,18 +17,18 @@
 2. **严格 A 股微观交易规则**：
    - 严格 **T+1** 锁仓解锁、**100 股整手**限制、涨跌停板不可成交锁、万三佣金（最低 ¥5）、0.05% 卖出印花税、0.001% 过户费与 0.08% 滑点。
 3. **9 股 ¥90 万多周期实时模拟盘 & 微信推送 (`core/paper_trader.py`)**：
-   - 数据自 `2021-01-01` 起，交易时段每小时读取实时行情与 60 分钟日内 VWAP/Z-Score 上下文；触发买卖即时推送微信（标题自动标注 `[均值回归v01]`），15:05 自动生成闭市持仓盈亏汇报表。
+   - 数据自 `2021-01-01` 起，交易时段每小时读取实时行情与 60 分钟日内 VWAP/Z-Score 上下文；触发买卖即时推送微信（标题自动标注 `[均值低吸]`），15:05 自动生成闭市持仓盈亏汇报表。
 
 ## 快速启动
 
 ```bash
 # 1. 命令行单股回测
-python algo_trading_mr_v01/run_backtest.py --code 002463
+python mean_revert/run_backtest.py --code 002463
 
 # 2. 命令行 9 股组合一键回测
-python algo_trading_mr_v01/run_backtest.py --portfolio
+python mean_revert/run_backtest.py --portfolio
 
 # 3. 启动 Web 终端 (Port 5003)
-python algo_trading_mr_v01/start_dashboard.py
+python mean_revert/start_dashboard.py
 ```
 访问地址：**http://127.0.0.1:5003**

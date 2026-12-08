@@ -1,8 +1,8 @@
 """
-CLI Backtest Runner for Stock Trade Algo — Mean Reversion v01
+CLI Backtest Runner for 均值回归低吸 (mean_revert)
 Usage:
-    python algo_trading_mr_v01/run_backtest.py --code 002463
-    python algo_trading_mr_v01/run_backtest.py --portfolio
+    python mean_revert/run_backtest.py --code 002463
+    python mean_revert/run_backtest.py --portfolio
 """
 
 import argparse
@@ -86,7 +86,7 @@ def run_single(
     m = calculate_performance_metrics(res["equity_curve"], res["trades"], initial_cash)
 
     console.print(Panel(
-        f"[bold cyan]Stock Trade Algo — Mean Reversion v01[/bold cyan]\n"
+        f"[bold cyan]均值回归低吸 (mean_revert)[/bold cyan]\n"
         f"Asset: [yellow]{stock_name} ({code})[/yellow] | Bars: [white]{len(df)}[/white] | "
         f"Range: {str(df['date'].iloc[0])[:10]} ~ {str(df['date'].iloc[-1])[:10]}\n"
         f"Params: Z-Entry <= -{z_entry:.2f} | Z-Exit >= +{z_exit:.2f} | TP +{take_profit_pct*100:.1f}% | SL -{stop_loss_pct*100:.1f}% | TimeStop {max_holding_days}d",

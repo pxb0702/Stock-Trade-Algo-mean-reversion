@@ -561,7 +561,7 @@ class PaperTradingManagerMR:
     def format_closing_table_markdown(self, summary_data: Dict[str, Any], report_date: str) -> str:
         s = summary_data["summary"]
         lines = [
-            f"### 📊 均值回归 v01 模拟盘闭市汇报（{report_date}）",
+            f"### 📊 均值回归低吸模拟盘闭市汇报（{report_date}）",
             "",
             f"- **总初始本金**: ¥{s['total_initial']:,.2f}（{s['stock_count']} 支 × ¥100,000）",
             f"- **当前总资产**: **¥{s['total_equity']:,.2f}**（持仓 ¥{s['total_market_value']:,.2f} | 现金 ¥{s['total_cash']:,.2f}）",

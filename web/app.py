@@ -398,9 +398,9 @@ def paper_wechat_api():
 def paper_wechat_test_api():
     try:
         res = send_wechat_message(
-            "🔔 均值回归 v01 通知通道测试",
+            "🔔 均值回归低吸通知通道测试",
             (
-                "- **状态**: 均值回归 v01 模拟盘微信提醒测试消息\n"
+                "- **状态**: 均值回归低吸 (mean_revert) 模拟盘微信提醒测试消息\n"
                 "- **监控规则**: 交易日盘中每小时读取实时行情与 60m 上下文，触发 Z-Score/RSI 均值回归买卖即时推送，15:05 推送闭市汇报表。\n"
                 f"- **发送时间**: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
             ),
@@ -417,7 +417,7 @@ def paper_wechat_test_api():
 
 if __name__ == "__main__":
     print("=" * 60)
-    print(f"  Stock Trade Algo — Mean Reversion v01 (Port {SERVER_PORT})")
+    print(f"  均值回归低吸 (mean_revert · Port {SERVER_PORT})")
     print(f"  Open: http://127.0.0.1:{SERVER_PORT}")
     print("=" * 60)
     app.run(host=SERVER_HOST, port=SERVER_PORT, debug=False)

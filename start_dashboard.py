@@ -1,6 +1,6 @@
 """
-Dashboard Launcher for Stock Trade Algo — Mean Reversion v01 (Port 5003).
-Usage: python algo_trading_mr_v01/start_dashboard.py
+Dashboard Launcher for 均值回归低吸 (mean_revert, Port 5003).
+Usage: python mean_revert/start_dashboard.py
 """
 
 import os
@@ -20,7 +20,7 @@ from web.app import app
 
 if __name__ == "__main__":
     print("\n" + "=" * 65)
-    print("  🚀 Stock Trade Algo — Mean Reversion v01 Terminal")
+    print("  🚀 均值回归低吸 (mean_revert) Terminal")
     print(f"  🌐 Local URL: http://127.0.0.1:{SERVER_PORT}")
     print("=" * 65 + "\n")
     app.run(host=SERVER_HOST, port=SERVER_PORT, debug=False)

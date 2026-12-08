@@ -21,8 +21,17 @@ warnings.filterwarnings("ignore")
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CACHE_DIR = os.path.join(BASE_DIR, "data", "cache")
-V1_CACHE_DIR = os.path.join(os.path.dirname(BASE_DIR), "algo_trading_v1", "data", "cache")
-V2_CACHE_DIR = os.path.join(os.path.dirname(BASE_DIR), "algo_trading_v2", "data", "cache")
+_PARENT_DIR = os.path.dirname(BASE_DIR)
+V1_CACHE_DIR = (
+    os.path.join(_PARENT_DIR, "swing_daily", "data", "cache")
+    if os.path.exists(os.path.join(_PARENT_DIR, "swing_daily", "data", "cache"))
+    else os.path.join(_PARENT_DIR, "algo_trading_v1", "data", "cache")
+)
+V2_CACHE_DIR = (
+    os.path.join(_PARENT_DIR, "midfreq_t0", "data", "cache")
+    if os.path.exists(os.path.join(_PARENT_DIR, "midfreq_t0", "data", "cache"))
+    else os.path.join(_PARENT_DIR, "algo_trading_v2", "data", "cache")
+)
 os.makedirs(CACHE_DIR, exist_ok=True)
 
 COMMON_NAMES: Dict[str, str] = {
