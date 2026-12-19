@@ -604,9 +604,91 @@ function updateWechatPill(w) {
     pill.classList.toggle("ready", ready);
 }
 
+function renderStockBoardRows(p) {
+    if (!p) return;
+    const rows = p.accounts || [];
+    const held = rows.filter(r => (r.shares_held || 0) > 0);
+    const activeCode = (document.getElementById("stockCode")?.value || "").trim();
+
+    const targetBox = document.getElementById("targetListContainer");
+    if (targetBox) {
+        if (rows.length === 0) {
+            targetBox.innerHTML = '<span class="list-empty-hint">暂未生成中证800目标列表</span>';
+        } else {
+            targetBox.innerHTML = rows.map(r => {
+                const z = Number(r.z_score || 0);
+                return `
+                    <div class="stock-row-pill target-pill ${r.code === activeCode ? "active" : ""}" data-code="${r.code}" data-name="${r.name}">
+                        <button class="pill-select-btn" type="button" title="${(r.selection_reason || r.signal_status || r.name).replace(/"/g, '&quot;')}">
+                            <span class="code">${r.code}</span>
+                            <span class="name">${r.name}</span>
+                            <span class="pill-score">Z${z >= 0 ? "+" : ""}${z.toFixed(2)}</span>
+                        </button>
+                    </div>
+                `;
+            }).join("");
+        }
+    }
+    const targetMeta = document.getElementById("targetListMeta");
+    if (targetMeta) {
+        const startTag = p.start_trading_date ? ` · ${p.start_trading_date}起` : "";
+        targetMeta.textContent = `中证800 · ${rows.length} 支${startTag}`;
+    }
+
+    const holdBox = document.getElementById("holdingsListContainer");
+    if (holdBox) {
+        if (held.length === 0) {
+            holdBox.innerHTML = '<span class="list-empty-hint">暂无持仓（空仓待开盘 / 等待策略信号）</span>';
+        } else {
+            holdBox.innerHTML = held.map(r => {
+                const pnl = Number(r.unrealized_pct || 0);
+                const cls = pnl >= 0 ? "pos" : "neg";
+                const sign = pnl >= 0 ? "+" : "";
+                return `
+                    <div class="stock-row-pill holding-pill ${cls} ${r.code === activeCode ? "active" : ""}" data-code="${r.code}" data-name="${r.name}">
+                        <button class="pill-select-btn" type="button" title="持股 ${r.shares_held} 股 (可卖 ${r.shares_available}) | 成本 ¥${Number(r.entry_price || 0).toFixed(2)}">
+                            <span class="code">${r.code}</span>
+                            <span class="name">${r.name}</span>
+                            <span class="pill-qty">${r.shares_held}股</span>
+                            <span class="pill-pnl">${sign}${pnl.toFixed(2)}%</span>
+                        </button>
+                    </div>
+                `;
+            }).join("");
+        }
+    }
+    const holdMeta = document.getElementById("holdingsListMeta");
+    if (holdMeta) holdMeta.textContent = `${held.length} 支持仓`;
+}
+
+function bindStockBoardRowClicks() {
+    ["targetListContainer", "holdingsListContainer"].forEach(id => {
+        const box = document.getElementById(id);
+        if (!box || box.dataset.bound) return;
+        box.dataset.bound = "1";
+        box.addEventListener("click", (e) => {
+            const pill = e.target.closest(".stock-row-pill");
+            if (!pill) return;
+            const code = pill.getAttribute("data-code");
+            const name = pill.getAttribute("data-name") || code;
+            document.querySelectorAll(".watchlist-pill, .stock-row-pill").forEach(p => p.classList.remove("active"));
+            pill.classList.add("active");
+            const stockInput = document.getElementById("stockCode");
+            const nameBadge = document.getElementById("currentStockName");
+            if (stockInput && code) {
+                stockInput.value = code;
+                if (nameBadge) nameBadge.textContent = name;
+                runBacktest();
+            }
+        });
+    });
+}
+document.addEventListener("DOMContentLoaded", bindStockBoardRowClicks);
+
 function renderPaperState(p, wechat, notifs) {
     if (wechat) updateWechatPill(wechat);
     if (!p) return;
+    renderStockBoardRows(p);
     const s = p.summary;
     document.getElementById("paperInitialCap").textContent = `¥${s.total_initial.toLocaleString("zh-CN", { minimumFractionDigits: 2 })}`;
     document.getElementById("paperTotalEquity").textContent = `¥${s.total_equity.toLocaleString("zh-CN", { minimumFractionDigits: 2 })}`;

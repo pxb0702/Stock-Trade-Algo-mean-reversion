@@ -22,19 +22,23 @@ from core.strategy import AdaptiveMeanReversionStrategy
 from core.engine import BacktestEngineMR
 from core.watchlist import load_watchlist
 from core.notifier import send_wechat_message
+from core.csi800_selector import select_top_candidates
 
 DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
 PORTFOLIO_FILE = os.path.join(DATA_DIR, "paper_portfolio.json")
 LATEST_REPORT_MD = os.path.join(DATA_DIR, "daily_closing_report_latest.md")
 
 INITIAL_CASH_PER_STOCK = 100_000.0
+CSI800_SLOT_COUNT = 9
+DEFAULT_START_TRADING_DATE = "2026-12-21"
 DATA_START_DATE = "2021-01-01"
 
 
-def _default_account(code: str, name: str, initial_cash: float = INITIAL_CASH_PER_STOCK) -> Dict[str, Any]:
+def _default_account(code: str, name: str, initial_cash: float = INITIAL_CASH_PER_STOCK, slot_id: int = 0) -> Dict[str, Any]:
     return {
         "code": code,
         "name": name,
+        "slot_id": slot_id,
         "initial_cash": initial_cash,
         "cash": initial_cash,
         "shares_held": 0,
@@ -62,6 +66,10 @@ def _default_account(code: str, name: str, initial_cash: float = INITIAL_CASH_PE
         "ker": 0.0,
         "z_score_60m": 0.0,
         "vwap_dev_pct": 0.0,
+        "selection_reason": "",
+        "selection_score": 0.0,
+        "selection_tier": 0,
+        "selected_date": "",
     }
 
 
@@ -86,38 +94,89 @@ class PaperTradingManagerMR:
         self._scheduler_thread: Optional[threading.Thread] = None
         self._stop_event = threading.Event()
 
-    def _default_portfolio(self) -> Dict[str, Any]:
-        watchlist = load_watchlist()
-        accounts = {}
-        for item in watchlist:
-            code = item["code"]
-            name = item.get("name") or resolve_stock_name(code)
-            accounts[code] = _default_account(code, name, INITIAL_CASH_PER_STOCK)
-
+    def _default_portfolio(self, use_csi800: bool = True) -> Dict[str, Any]:
         defaults = MeanReversionConfig()
+        strategy_params = {
+            "z_period": defaults.z_period,
+            "z_entry": defaults.z_entry,
+            "z_exit": defaults.z_exit,
+            "z_overbought": defaults.z_overbought,
+            "take_profit_pct": defaults.take_profit_pct,
+            "stop_loss_pct": defaults.stop_loss_pct,
+            "atr_multiplier": defaults.atr_multiplier,
+            "max_holding_days": defaults.max_holding_days,
+            "min_mr_score": defaults.min_mr_score,
+            "max_position_pct": defaults.max_position_pct,
+            "enable_regime_filter": defaults.enable_regime_filter,
+            "enable_extreme_snapback": defaults.enable_extreme_snapback,
+            "enable_sma5_mean_exit": defaults.enable_sma5_mean_exit,
+        }
+        accounts: Dict[str, Dict[str, Any]] = {}
+        selection_history: List[Dict[str, Any]] = []
+        last_stats: Dict[str, Any] = {}
+
+        if use_csi800:
+            cfg = self._build_config(strategy_params)
+            res = select_top_candidates(cfg, top_n=CSI800_SLOT_COUNT, min_slot_cash=INITIAL_CASH_PER_STOCK)
+            last_stats = res.get("stats", {})
+            sel_date = last_stats.get("market_date") or datetime.now().strftime("%Y-%m-%d")
+            for idx, item in enumerate(res.get("selected", []), start=1):
+                acc = _default_account(item["code"], item["name"], INITIAL_CASH_PER_STOCK, slot_id=idx)
+                acc["last_price"] = item["price"]
+                acc["prev_close"] = item["prev_close"]
+                acc["pct_change"] = item["pct_change"]
+                acc["quote_date"] = item["quote_date"]
+                acc["quote_time"] = item["quote_time"]
+                acc["z_score"] = item["z_score"]
+                acc["mr_score"] = item["mr_score"]
+                acc["rsi"] = item["rsi"]
+                acc["rsi_fast"] = item["rsi_fast"]
+                acc["ker"] = item["ker"]
+                acc["is_bull_regime"] = item["is_bull_regime"]
+                acc["signal_status"] = f"待下周开盘 ({item['signal_type']}, Z={item['z_score']:+.2f})"
+                acc["selection_reason"] = item["selection_reason"]
+                acc["selection_score"] = item["score"]
+                acc["selection_tier"] = item["tier"]
+                acc["selected_date"] = sel_date
+                for bk in ("bt_return_pct", "bt_benchmark_pct", "bt_win_rate_pct", "bt_profit_factor", "bt_trades", "bt_max_dd_pct", "bt_window", "fit_passed", "fit_tier"):
+                    if bk in item:
+                        acc[bk] = item[bk]
+                accounts[item["code"]] = acc
+                selection_history.append({
+                    "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                    "slot_id": idx,
+                    "old_code": "",
+                    "new_code": item["code"],
+                    "new_name": item["name"],
+                    "cash_carried": INITIAL_CASH_PER_STOCK,
+                    "score": item["score"],
+                    "reason": item["selection_reason"],
+                })
+        else:
+            watchlist = load_watchlist()
+            for idx, item in enumerate(watchlist, start=1):
+                code = item["code"]
+                name = item.get("name") or resolve_stock_name(code)
+                accounts[code] = _default_account(code, name, INITIAL_CASH_PER_STOCK, slot_id=idx)
+
         return {
-            "version": "mr_v01",
+            "version": "mr_v02-csi800",
+            "selection_mode": "csi800_auto" if use_csi800 else "manual_watchlist",
+            "universe": "csi800" if use_csi800 else "watchlist",
+            "slot_count": CSI800_SLOT_COUNT,
+            "start_trading_date": DEFAULT_START_TRADING_DATE,
             "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "data_start_date": DATA_START_DATE,
             "initial_cash_per_stock": INITIAL_CASH_PER_STOCK,
-            "strategy_params": {
-                "z_period": defaults.z_period,
-                "z_entry": defaults.z_entry,
-                "z_exit": defaults.z_exit,
-                "z_overbought": defaults.z_overbought,
-                "take_profit_pct": defaults.take_profit_pct,
-                "stop_loss_pct": defaults.stop_loss_pct,
-                "atr_multiplier": defaults.atr_multiplier,
-                "max_holding_days": defaults.max_holding_days,
-                "min_mr_score": defaults.min_mr_score,
-                "max_position_pct": defaults.max_position_pct,
-                "enable_regime_filter": defaults.enable_regime_filter,
-                "enable_extreme_snapback": defaults.enable_extreme_snapback,
-                "enable_sma5_mean_exit": defaults.enable_sma5_mean_exit,
-            },
+            "strategy_params": strategy_params,
             "accounts": accounts,
             "trades": [],
             "daily_reports": [],
+            "selection_history": selection_history[:200],
+            "last_universe_stats": last_stats,
+            "last_reselect_date": "",
+            "archived_realized_pnl": 0.0,
+            "archived_fees": 0.0,
             "last_hourly_check": "",
             "last_hourly_epoch": 0.0,
             "last_daily_report_date": "",
@@ -134,8 +193,23 @@ class PaperTradingManagerMR:
                 print(f"[PaperTraderMR] Error reading {PORTFOLIO_FILE}: {e}")
 
         if not isinstance(portfolio, dict) or "accounts" not in portfolio:
-            portfolio = self._default_portfolio()
+            portfolio = self._default_portfolio(use_csi800=True)
             self.save_portfolio(portfolio)
+            return portfolio
+
+        if portfolio.get("selection_mode") == "csi800_auto":
+            changed = False
+            for idx, acc in enumerate(portfolio["accounts"].values(), start=1):
+                for k, v in (("slot_id", idx), ("selection_reason", ""), ("selection_score", 0.0), ("selection_tier", 0), ("selected_date", "")):
+                    if k not in acc:
+                        acc[k] = v
+                        changed = True
+            for k, v in (("archived_realized_pnl", 0.0), ("archived_fees", 0.0), ("selection_history", []), ("last_universe_stats", {}), ("last_reselect_date", ""), ("start_trading_date", DEFAULT_START_TRADING_DATE), ("universe", "csi800"), ("slot_count", CSI800_SLOT_COUNT)):
+                if k not in portfolio:
+                    portfolio[k] = v
+                    changed = True
+            if changed:
+                self.save_portfolio(portfolio)
             return portfolio
 
         watchlist = load_watchlist()
@@ -485,7 +559,14 @@ class PaperTradingManagerMR:
         next_check_in_min = max(0, int((last_epoch + 3600 - time.time()) / 60)) if last_epoch > 0 else 0
 
         return {
-            "version": portfolio.get("version", "mr_v01"),
+            "version": portfolio.get("version", "mr_v02-csi800"),
+            "selection_mode": portfolio.get("selection_mode", "manual_watchlist"),
+            "universe": portfolio.get("universe", "watchlist"),
+            "slot_count": portfolio.get("slot_count", len(rows)),
+            "start_trading_date": portfolio.get("start_trading_date", ""),
+            "last_reselect_date": portfolio.get("last_reselect_date", ""),
+            "last_universe_stats": portfolio.get("last_universe_stats", {}),
+            "selection_history": portfolio.get("selection_history", [])[:50],
             "created_at": portfolio.get("created_at"),
             "data_start_date": portfolio.get("data_start_date", DATA_START_DATE),
             "strategy_params": portfolio.get("strategy_params", {}),
@@ -498,9 +579,11 @@ class PaperTradingManagerMR:
                 "total_equity": total_equity,
                 "total_pnl": total_pnl,
                 "total_return_pct": total_return_pct,
+                "total_realized_pnl": round(float(portfolio.get("archived_realized_pnl", 0.0)) + sum(float(r.get("realized_pnl", 0.0)) for r in rows), 2),
+                "total_fees": round(float(portfolio.get("archived_fees", 0.0)) + sum(float(r.get("total_fees", 0.0)) for r in rows), 2),
                 "position_ratio_pct": round((total_market_value / total_equity) * 100.0, 2) if total_equity > 0 else 0.0,
             },
-            "accounts": rows,
+            "accounts": sorted(rows, key=lambda r: (int(r.get("slot_id", 99)), r["code"])),
             "trades": portfolio.get("trades", [])[:100],
             "daily_reports": portfolio.get("daily_reports", [])[:30],
             "scheduler": {
@@ -517,16 +600,138 @@ class PaperTradingManagerMR:
         with self._lock:
             return self._build_summary(self.load_portfolio())
 
+    def _reselect_flat_slots_locked(
+        self,
+        portfolio: Dict[str, Any],
+        force_refresh_cache: bool = False,
+        send_wechat: bool = False,
+        mark_reselect_date: str = "",
+    ) -> List[Dict[str, Any]]:
+        """Rotate only FLAT slots using CSI 800, strictly preserving slot cash and held positions."""
+        accounts = portfolio["accounts"]
+        held_codes = {code for code, acc in accounts.items() if int(acc.get("shares_held", 0)) > 0}
+        flat_items = sorted(
+            [(code, acc) for code, acc in accounts.items() if int(acc.get("shares_held", 0)) == 0],
+            key=lambda kv: (int(kv[1].get("slot_id", 99)), kv[0]),
+        )
+        if not flat_items:
+            return []
+
+        config = self._build_config(portfolio.get("strategy_params", {}))
+        min_flat_cash = min(float(acc.get("cash", INITIAL_CASH_PER_STOCK)) for _, acc in flat_items)
+        sel_res = select_top_candidates(
+            config=config,
+            top_n=len(flat_items),
+            exclude_codes=held_codes,
+            min_slot_cash=min_flat_cash,
+            force_refresh_cache=force_refresh_cache,
+        )
+        candidates = sel_res.get("selected", [])
+        portfolio["last_universe_stats"] = sel_res.get("stats", {})
+        if not candidates:
+            return []
+
+        swaps: List[Dict[str, Any]] = []
+        now_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        sel_date = mark_reselect_date or sel_res.get("stats", {}).get("market_date") or datetime.now().strftime("%Y-%m-%d")
+
+        cand_map = {c["code"]: c for c in candidates}
+        staying_codes = {code for code, _ in flat_items if code in cand_map}
+        new_cands = [c for c in candidates if c["code"] not in staying_codes]
+
+        for code, acc in flat_items:
+            if code in staying_codes:
+                c = cand_map[code]
+                acc["selection_reason"] = c["selection_reason"]
+                acc["selection_score"] = c["score"]
+                acc["selection_tier"] = c["tier"]
+                acc["selected_date"] = sel_date
+                continue
+            if not new_cands:
+                continue
+            c = new_cands.pop(0)
+            slot_id = int(acc.get("slot_id", 0))
+            carry_cash = round(float(acc.get("cash", INITIAL_CASH_PER_STOCK)), 2)
+            carry_init = round(float(acc.get("initial_cash", INITIAL_CASH_PER_STOCK)), 2)
+            portfolio["archived_realized_pnl"] = round(float(portfolio.get("archived_realized_pnl", 0.0)) + float(acc.get("realized_pnl", 0.0)), 2)
+            portfolio["archived_fees"] = round(float(portfolio.get("archived_fees", 0.0)) + float(acc.get("total_fees", 0.0)), 2)
+
+            del accounts[code]
+            new_acc = _default_account(c["code"], c["name"], initial_cash=carry_init, slot_id=slot_id)
+            new_acc["cash"] = carry_cash
+            new_acc["last_price"] = c["price"]
+            new_acc["prev_close"] = c["prev_close"]
+            new_acc["pct_change"] = c["pct_change"]
+            new_acc["quote_date"] = c["quote_date"]
+            new_acc["quote_time"] = c["quote_time"]
+            new_acc["z_score"] = c["z_score"]
+            new_acc["mr_score"] = c["mr_score"]
+            new_acc["rsi"] = c["rsi"]
+            new_acc["rsi_fast"] = c["rsi_fast"]
+            new_acc["ker"] = c["ker"]
+            new_acc["is_bull_regime"] = c["is_bull_regime"]
+            new_acc["selection_reason"] = c["selection_reason"]
+            new_acc["selection_score"] = c["score"]
+            new_acc["selection_tier"] = c["tier"]
+            new_acc["selected_date"] = sel_date
+            for bk in ("bt_return_pct", "bt_benchmark_pct", "bt_win_rate_pct", "bt_profit_factor", "bt_trades", "bt_max_dd_pct", "bt_window", "fit_passed", "fit_tier"):
+                if bk in c:
+                    new_acc[bk] = c[bk]
+            new_acc["signal_status"] = f"中证800新选 ({c['signal_type']}, Z={c['z_score']:+.2f})"
+            accounts[c["code"]] = new_acc
+
+            swap_rec = {
+                "timestamp": now_ts,
+                "slot_id": slot_id,
+                "old_code": code,
+                "old_name": acc.get("name", code),
+                "new_code": c["code"],
+                "new_name": c["name"],
+                "cash_carried": carry_cash,
+                "score": c["score"],
+                "reason": c["selection_reason"],
+            }
+            swaps.append(swap_rec)
+            portfolio.setdefault("selection_history", []).insert(0, swap_rec)
+
+        portfolio["selection_history"] = portfolio.get("selection_history", [])[:200]
+        if mark_reselect_date:
+            portfolio["last_reselect_date"] = mark_reselect_date
+
+        if send_wechat and swaps:
+            lines = [f"### 🔄 中证800自动选股调仓（{sel_date} · 均值回归）", "", f"共调整 **{len(swaps)}** 个空仓槽位（已持仓位不变，槽位资金精确结转）：", ""]
+            for sw in swaps:
+                lines.append(f"- 槽位#{sw['slot_id']}: `{sw['old_code']} {sw['old_name']}` → **`{sw['new_code']} {sw['new_name']}`**（¥{sw['cash_carried']:,.0f}）| {sw['reason']}")
+            send_wechat_message(f"🔄 中证800调仓 {len(swaps)} 股 ({sel_date})", "\n".join(lines), event_type="RESELECT")
+        return swaps
+
+    def reselect_csi800_slots(self, force_refresh_cache: bool = False, send_wechat: bool = False) -> Dict[str, Any]:
+        with self._lock:
+            portfolio = self.load_portfolio()
+            today_str = datetime.now().strftime("%Y-%m-%d")
+            swaps = self._reselect_flat_slots_locked(
+                portfolio,
+                force_refresh_cache=force_refresh_cache,
+                send_wechat=send_wechat,
+                mark_reselect_date=today_str if datetime.now().weekday() < 5 else "",
+            )
+            self.save_portfolio(portfolio)
+            return {"swaps": swaps, "portfolio": self._build_summary(portfolio)}
+
     def run_hourly_check(self, allow_trade: bool = True, verify_today_quote: bool = False) -> Dict[str, Any]:
         import pandas as pd  # local import for date comparison in _evaluate_single_stock
         globals()["pd"] = pd
         with self._lock:
             portfolio = self.load_portfolio()
+            today_str = datetime.now().strftime("%Y-%m-%d")
+            start_dt = str(portfolio.get("start_trading_date", ""))
+            if start_dt and today_str < start_dt:
+                allow_trade = False
+
             config = self._build_config(portfolio.get("strategy_params", {}))
             trade_events: List[Dict[str, Any]] = []
 
             if verify_today_quote:
-                today_str = datetime.now().strftime("%Y-%m-%d")
                 first_code = next(iter(portfolio["accounts"]), None)
                 if first_code:
                     _, q = load_stock_data_with_live(first_code, start_date=DATA_START_DATE)
@@ -537,7 +742,21 @@ class PaperTradingManagerMR:
                             "portfolio": self._build_summary(portfolio),
                         }
 
-            for _, acc in portfolio["accounts"].items():
+            # Daily CSI 800 auto-selection for flat slots before trade execution
+            if (
+                portfolio.get("selection_mode") == "csi800_auto"
+                and allow_trade
+                and portfolio.get("last_reselect_date") != today_str
+            ):
+                print(f"[PaperTraderMR] Running daily CSI 800 auto-selection for flat slots ({today_str})...")
+                self._reselect_flat_slots_locked(
+                    portfolio,
+                    force_refresh_cache=False,
+                    send_wechat=True,
+                    mark_reselect_date=today_str,
+                )
+
+            for _, acc in list(portfolio["accounts"].items()):
                 self._evaluate_single_stock(
                     acc=acc,
                     config=config,
@@ -560,9 +779,11 @@ class PaperTradingManagerMR:
 
     def format_closing_table_markdown(self, summary_data: Dict[str, Any], report_date: str) -> str:
         s = summary_data["summary"]
+        mode_tag = "中证800自选" if summary_data.get("selection_mode") == "csi800_auto" else "自选池"
         lines = [
-            f"### 📊 均值回归低吸模拟盘闭市汇报（{report_date}）",
+            f"### 📊 均值回归低吸模拟盘闭市汇报（{report_date} · {mode_tag}）",
             "",
+            f"- **选股范围**: 中证800（自主精选 9 支）| **起算交易日**: `{summary_data.get('start_trading_date') or '-'}`",
             f"- **总初始本金**: ¥{s['total_initial']:,.2f}（{s['stock_count']} 支 × ¥100,000）",
             f"- **当前总资产**: **¥{s['total_equity']:,.2f}**（持仓 ¥{s['total_market_value']:,.2f} | 现金 ¥{s['total_cash']:,.2f}）",
             f"- **组合总盈亏**: **{'+' if s['total_pnl'] >= 0 else ''}¥{s['total_pnl']:,.2f} ({'+' if s['total_return_pct'] >= 0 else ''}{s['total_return_pct']:.2f}%)**",
