@@ -47,6 +47,7 @@ def _default_account(code: str, name: str, initial_cash: float = INITIAL_CASH_PE
         "entry_price": 0.0,
         "entry_buy_fees": 0.0,
         "entry_date": "",
+        "entry_time": "",
         "highest_price_seen": 0.0,
         "last_price": 0.0,
         "prev_close": 0.0,
@@ -71,6 +72,33 @@ def _default_account(code: str, name: str, initial_cash: float = INITIAL_CASH_PE
         "selection_tier": 0,
         "selected_date": "",
     }
+
+
+def _format_holding_duration(entry_time_str: str, exit_time_str: str) -> str:
+    """Format human-readable holding duration between buy and sell timestamps."""
+    entry_raw = (entry_time_str or "").strip()
+    exit_raw = (exit_time_str or "").strip()
+    if not entry_raw or not exit_raw:
+        return "未知"
+    try:
+        exit_dt = datetime.strptime(exit_raw[:19], "%Y-%m-%d %H:%M:%S")
+    except Exception:
+        return "未知"
+    try:
+        if len(entry_raw) >= 19:
+            entry_dt = datetime.strptime(entry_raw[:19], "%Y-%m-%d %H:%M:%S")
+            delta = exit_dt - entry_dt
+            if delta.total_seconds() < 0:
+                return "0小时0分"
+            days = delta.days
+            hours = delta.seconds // 3600
+            mins = (delta.seconds % 3600) // 60
+            return f"{days}天 {hours}小时{mins}分" if days > 0 else f"{hours}小时{mins}分"
+        entry_d = datetime.strptime(entry_raw[:10], "%Y-%m-%d").date()
+        days = max(1, (exit_dt.date() - entry_d).days)
+        return f"{days}天"
+    except Exception:
+        return "未知"
 
 
 def _is_a_share_trading_window(now: datetime) -> bool:
@@ -409,6 +437,9 @@ class PaperTradingManagerMR:
                 buy_fees = float(acc.get("entry_buy_fees", 0.0))
 
                 entry_p = float(acc["entry_price"])
+                entry_time_str = acc.get("entry_time") or acc.get("entry_date", "")
+                exit_ts = f"{quote_date} {quote_time}"
+                holding_dur = _format_holding_duration(entry_time_str, exit_ts)
                 invested = sell_shares * entry_p
                 net_pnl = (exec_sell_price - entry_p) * sell_shares - buy_fees - sell_fees
                 ret_pct = (net_pnl / invested) * 100.0 if invested > 0 else 0.0
@@ -422,15 +453,19 @@ class PaperTradingManagerMR:
                 acc["entry_price"] = 0.0
                 acc["entry_buy_fees"] = 0.0
                 acc["entry_date"] = ""
+                acc["entry_time"] = ""
                 acc["highest_price_seen"] = 0.0
                 acc["trailing_stop_price"] = 0.0
                 acc["signal_status"] = f"已卖出 ({exit_reason})"
 
                 event = {
                     "action": "SELL",
-                    "timestamp": f"{quote_date} {quote_time}",
+                    "timestamp": exit_ts,
                     "code": code,
                     "name": acc["name"],
+                    "entry_price": round(entry_p, 3),
+                    "entry_time": entry_time_str,
+                    "holding_duration": holding_dur,
                     "price": exec_sell_price,
                     "shares": sell_shares,
                     "amount": round(gross_proceeds, 2),
@@ -443,15 +478,18 @@ class PaperTradingManagerMR:
                 if trade_events is not None:
                     trade_events.append(event)
 
+                pnl_label = "盈利" if net_pnl >= 0 else "亏损"
                 md = (
                     f"- **标的**: {acc['name']} (`{code}`)\n"
                     f"- **操作**: 🟢 **均值回归卖出**\n"
                     f"- **触发原因**: {exit_reason}\n"
                     f"- **日线 Z-Score / 60m Z**: `{z_val:+.2f}` / `{z_60m:+.2f}`\n"
-                    f"- **成交价格**: ¥{exec_sell_price:.2f}（卖出 {sell_shares} 股）\n"
-                    f"- **本笔净盈亏**: **{'+' if net_pnl >= 0 else ''}¥{net_pnl:,.2f}**（{'+' if ret_pct >= 0 else ''}{ret_pct:.2f}%）\n"
+                    f"- **持仓时间**: `{holding_dur}`（买入 `{entry_time_str or '-'}` → 卖出 `{exit_ts}`）\n"
+                    f"- **买入价格**: `¥{entry_p:.3f}`\n"
+                    f"- **卖出价格**: `¥{exec_sell_price:.3f}`（卖出 {sell_shares} 股）\n"
+                    f"- **盈利情况**: `{pnl_label} {'+' if net_pnl >= 0 else ''}¥{net_pnl:,.2f} ({ret_pct:+.2f}%)`\n"
                     f"- **单股账户余额**: ¥{acc['cash']:,.2f}\n"
-                    f"- **触发时间**: {quote_date} {quote_time}"
+                    f"- **触发时间**: {exit_ts}"
                 )
                 send_wechat_message(f"🟢 卖出：{acc['name']}({code}) {ret_pct:+.2f}%", md, event_type="SELL")
                 return
@@ -473,6 +511,7 @@ class PaperTradingManagerMR:
                     acc["entry_price"] = exec_buy_price
                     acc["entry_buy_fees"] = round(fees, 2)
                     acc["entry_date"] = quote_date
+                    acc["entry_time"] = f"{quote_date} {quote_time}"
                     acc["highest_price_seen"] = max(high_p, cur_price)
                     rp = engine._effective_risk_params(code)
                     acc["trailing_stop_price"] = round(acc["highest_price_seen"] - atr_val * rp["atr_multiplier"], 3)
